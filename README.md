@@ -47,7 +47,7 @@ Add the dependency to your pom:
 ## Configuration
 Make sure your Cucumber setup makes use of <a href="https://cucumber.io/docs/cucumber/api/#junit">JUnit</a> to execute scenarios. 
 
-Add the following plugin to the list of your plugins (comma separated) to your `junit-platform.properties` in the test resources folder:
+Add the following plugin to the list of your plugins (comma separated) to your `cucumber.properties` in the test resources folder:
 
 ```properties
 cucumber.plugin=io.orangebeard.listener.OrangebeardCucumberListener
@@ -65,7 +65,7 @@ orangebeard.testset=<TESTSET_NAME>
 orangebeard.description=<DESCRIPTION>
 orangebeard.attributes=key:value; value;
 ```
-For more configuration options, see: https://docs.orangebeard.io/connecting-test-tools/listener-api-clients/#auto-config
+For more configuration options (i.e. json config), see: https://docs.orangebeard.io/connecting-test-tools/listener-api-clients/#auto-config
 
 
 ### Environment variables
