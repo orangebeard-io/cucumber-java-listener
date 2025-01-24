@@ -1,6 +1,6 @@
 package io.orangebeard.listener;
 
-import io.cucumber.plugin.EventListener;
+import io.cucumber.plugin.ConcurrentEventListener;
 import io.cucumber.plugin.event.DataTableArgument;
 import io.cucumber.plugin.event.EmbedEvent;
 import io.cucumber.plugin.event.EventPublisher;
@@ -34,22 +34,23 @@ import java.io.StringWriter;
 import java.net.URI;
 import java.time.ZonedDateTime;
 import java.util.Collections;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 
 import static io.orangebeard.listener.DataTableHelper.toMdTable;
 
-public class OrangebeardCucumberListener implements EventListener {
+public class OrangebeardCucumberListener implements ConcurrentEventListener {
     private final OrangebeardAsyncV3Client orangebeardClient;
     private final OrangebeardProperties properties;
     private UUID testRunUUID;
 
-    private final Map<String, UUID> testItemMap = new HashMap<>();
-    private final Map<String, UUID> suiteMap = new HashMap<>();
-    private final Map<String, UUID> stepMap = new HashMap<>();
-    private UUID activeStep = null;
+    private final Map<String, UUID> testItemMap = new ConcurrentHashMap<>();
+    private final Map<String, UUID> suiteMap = new ConcurrentHashMap<>();
+    private final Map<String, UUID> stepMap = new ConcurrentHashMap<>();
+    private final Map<UUID, UUID> activeStepForTest = new ConcurrentHashMap<>();
+
 
     public OrangebeardCucumberListener() {
         this.properties = new OrangebeardProperties();
@@ -72,42 +73,47 @@ public class OrangebeardCucumberListener implements EventListener {
         publisher.registerHandlerFor(TestStepStarted.class, this::startTestStep);
         publisher.registerHandlerFor(TestStepFinished.class, this::finishTestStep);
 
-        publisher.registerHandlerFor(WriteEvent.class, this::onWriteEvent);
-        publisher.registerHandlerFor(EmbedEvent.class, this::onAttachmentEmbedded);
-    }
-
-    private void onWriteEvent(WriteEvent event) {
-        orangebeardClient.log(new Log(testRunUUID, testItemMap.get(event.getTestCase().getName()), activeStep, event.getText(), LogLevel.INFO, ZonedDateTime.now(), LogFormat.PLAIN_TEXT));
-    }
-
-    private void onAttachmentEmbedded(EmbedEvent event) {
-        UUID testCaseUUID = testItemMap.get(event.getTestCase().getName());
-        UUID logUUID = orangebeardClient.log(new Log(testRunUUID, testItemMap.get(event.getTestCase().getName()), activeStep, event.getName(), LogLevel.INFO, ZonedDateTime.now(), LogFormat.PLAIN_TEXT));
-        Attachment attachment = new Attachment(
-                new Attachment.AttachmentFile(event.getName(), event.getData(), event.getMediaType()),
-                new Attachment.AttachmentMetaData(testRunUUID, testCaseUUID, activeStep, logUUID, ZonedDateTime.now())
-
-        );
-        orangebeardClient.sendAttachment(attachment);
+        publisher.registerHandlerFor(WriteEvent.class, this::logToActiveItem);
+        publisher.registerHandlerFor(EmbedEvent.class, this::logAttachment);
     }
 
     private void startTestRun(TestRunStarted event) {
-        this.testRunUUID = orangebeardClient.startTestRun(new StartV3TestRun(properties.getTestSetName(), properties.getDescription(), properties.getAttributes()));
+        this.testRunUUID = orangebeardClient.startTestRun(new StartV3TestRun(
+                properties.getTestSetName(),
+                properties.getDescription(),
+                properties.getAttributes())
+        );
     }
 
     private void finishTestRun(TestRunFinished event) {
         orangebeardClient.finishTestRun(testRunUUID, new FinishV3TestRun());
+
+        testItemMap.clear();
+        suiteMap.clear();
+        stepMap.clear();
+        activeStepForTest.clear();
     }
 
     protected void startTestCase(TestCaseStarted event) {
         UUID suiteId = startSuiteIfRequired(event.getTestCase().getUri());
         String name = getName(event.getTestCase().getKeyword(), event.getTestCase().getName());
-        UUID testUUID = orangebeardClient.startTest(new StartTest(this.testRunUUID, suiteId, name, TestType.TEST, null, Collections.emptySet(), ZonedDateTime.now()));
+        UUID testUUID = orangebeardClient.startTest(new StartTest(
+                this.testRunUUID,
+                suiteId,
+                name,
+                TestType.TEST,
+                null,
+                Collections.emptySet(),
+                ZonedDateTime.now())
+        );
         testItemMap.put(event.getTestCase().getName(), testUUID);
     }
 
     private void finishTestCase(TestCaseFinished event) {
-        orangebeardClient.finishTest(testItemMap.get(event.getTestCase().getName()), new FinishTest(testRunUUID, convertResult(event.getResult()), ZonedDateTime.now()));
+        orangebeardClient.finishTest(testItemMap.get(
+                event.getTestCase().getName()),
+                new FinishTest(testRunUUID, convertResult(event.getResult()), ZonedDateTime.now())
+        );
     }
 
     protected void startTestStep(TestStepStarted event) {
@@ -116,13 +122,28 @@ public class OrangebeardCucumberListener implements EventListener {
             PickleStepTestStep testStep = (PickleStepTestStep) event.getTestStep();
             String stepName = getName(testStep.getStep().getKeyword(), testStep.getStep().getText());
 
-            UUID stepUUID = orangebeardClient.startStep(new StartStep(testRunUUID, testCaseId, null, stepName, null, ZonedDateTime.now()));
-            activeStep = stepUUID;
+            UUID stepUUID = orangebeardClient.startStep(new StartStep(
+                    testRunUUID,
+                    testCaseId,
+                    null,
+                    stepName,
+                    null,
+                    ZonedDateTime.now())
+            );
+            activeStepForTest.put(testCaseId, stepUUID);
             stepMap.put(stepName, stepUUID);
 
             if (testStep.getStep().getArgument() instanceof DataTableArgument) {
                 DataTableArgument datatable = (DataTableArgument) testStep.getStep().getArgument();
-                orangebeardClient.log(new Log(testRunUUID, testCaseId, stepUUID, toMdTable(datatable.cells()), LogLevel.INFO, ZonedDateTime.now(), LogFormat.MARKDOWN));
+                orangebeardClient.log(new Log(
+                        testRunUUID,
+                        testCaseId,
+                        stepUUID,
+                        toMdTable(datatable.cells()),
+                        LogLevel.INFO,
+                        ZonedDateTime.now(),
+                        LogFormat.MARKDOWN)
+                );
             }
         }
     }
@@ -139,11 +160,66 @@ public class OrangebeardCucumberListener implements EventListener {
                 PrintWriter pw = new PrintWriter(sw);
                 event.getResult().getError().printStackTrace(pw);
 
-                orangebeardClient.log(new Log(testRunUUID, testCaseId, stepMap.get(stepName), sw.toString(), LogLevel.INFO, ZonedDateTime.now(), LogFormat.MARKDOWN));
+                orangebeardClient.log(new Log(
+                        testRunUUID,
+                        testCaseId,
+                        stepMap.get(stepName),
+                        sw.toString(),
+                        LogLevel.ERROR,
+                        ZonedDateTime.now(),
+                        LogFormat.PLAIN_TEXT));
             }
-            orangebeardClient.finishStep(stepMap.get(stepName), new FinishStep(testRunUUID, convertResult(event.getResult()), ZonedDateTime.now()));
-            activeStep = null;
+            orangebeardClient.finishStep(
+                    stepMap.get(stepName),
+                    new FinishStep(
+                            testRunUUID,
+                            convertResult(event.getResult()),
+                            ZonedDateTime.now()
+                    )
+            );
+            activeStepForTest.remove(testCaseId);
         }
+    }
+
+    private void logToActiveItem(WriteEvent event) {
+        UUID testCaseUUID = testItemMap.get(event.getTestCase().getName());
+        orangebeardClient.log(new Log(
+                testRunUUID,
+                testCaseUUID,
+                activeStepForTest.getOrDefault(testCaseUUID, null),
+                event.getText(),
+                LogLevel.INFO,
+                ZonedDateTime.now(),
+                LogFormat.MARKDOWN)
+        );
+    }
+
+    private void logAttachment(EmbedEvent event) {
+        UUID testCaseUUID = testItemMap.get(event.getTestCase().getName());
+        UUID logUUID = orangebeardClient.log(new Log(
+                testRunUUID,
+                testCaseUUID,
+                activeStepForTest.getOrDefault(testCaseUUID, null),
+                "Attachment: " + event.getName(),
+                LogLevel.INFO,
+                ZonedDateTime.now(),
+                LogFormat.PLAIN_TEXT)
+        );
+        Attachment attachment = new Attachment(
+                new Attachment.AttachmentFile(
+                        event.getName(),
+                        event.getData(),
+                        event.getMediaType()
+                ),
+                new Attachment.AttachmentMetaData(
+                        testRunUUID,
+                        testCaseUUID,
+                        activeStepForTest.getOrDefault(testCaseUUID, null),
+                        logUUID,
+                        ZonedDateTime.now()
+                )
+        );
+        orangebeardClient.sendAttachment(attachment);
     }
 
     private UUID startSuiteIfRequired(URI uri) {
