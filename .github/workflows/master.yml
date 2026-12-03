@@ -10,42 +10,50 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Check out Git repository
-        uses: actions/checkout@v4
-      - name: Install Java and Maven
-        uses: actions/setup-java@v4
+        uses: actions/checkout@v7
+      - name: Set up Maven Central Repository
+        uses: actions/setup-java@v6
         with:
-          distribution: 'temurin'
-          java-version: '17'
-          cache: 'maven'
+          distribution: temurin
+          java-version: 17
+          cache: maven
+          server-id: central
+          server-username: MAVEN_CENTRAL_USERNAME
+          server-password: MAVEN_CENTRAL_PASSWORD
+          gpg-private-key: ${{ secrets.gpg_private_key }}
+          gpg-passphrase: MAVEN_GPG_PASSPHRASE
       - name: Unsnapshot version
-        run: mvn versions:set -DremoveSnapshot
-      - name: Release Maven package
-        uses:  samuelmeuli/action-maven-publish@v1
-        with:
-          server_id: staging
-          maven_goals_phases: clean -P maven-release -DskipTests deploy
-          gpg_private_key: ${{ secrets.gpg_private_key }}
-          gpg_passphrase: ${{ secrets.gpg_passphrase }}
-          nexus_username: ${{ secrets.MAVEN_USERNAME }}
-          nexus_password: ${{ secrets.MAVEN_PASSWORD }}
+        run: mvn -B versions:set -DremoveSnapshot
+      - name: Configure Maven and deploy
+        env:
+          MAVEN_CENTRAL_USERNAME: ${{ secrets.MAVEN_USERNAME }}
+          MAVEN_CENTRAL_PASSWORD: ${{ secrets.MAVEN_PASSWORD }}
+          MAVEN_GPG_PASSPHRASE: ${{ secrets.gpg_passphrase }}
+        run: mvn -B -Prelease deploy
   github-release:
     needs: [ maven-release ]
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      packages: write
     steps:
       - name: Check out Git repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # the changelog is built from the tags
       - name: Install Java and Maven
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v6
         with:
           distribution: 'temurin'
           java-version: '17'
           cache: 'maven'
       - name: Unsnapshot version
-        run: mvn versions:set -DremoveSnapshot
-      - id: get-version
-        uses: JActions/maven-version@v1.0.0
+        run: mvn -B versions:set -DremoveSnapshot
+      - name: Get version
+        id: get-version
+        run: echo "version=$(mvn -B -q -DforceStdout help:evaluate -Dexpression=project.version)" >> "$GITHUB_OUTPUT"
       - name: Publish to GitHub Packages
-        run: mvn clean -P github-release -DskipTests deploy
+        run: mvn -B clean -P github-release -DskipTests deploy
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       - name: Create changelog text
@@ -55,24 +63,21 @@ jobs:
           token: ${{ secrets.GITHUB_TOKEN }}
           exclude_types: other,doc,chore
       - name: Create Release
-        id: createRelease
-        uses: actions/create-release@v1
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ steps.get-version.outputs.version }}
-          release_name: "Release Orangebeard Java Client ${{ steps.get-version.outputs.version }}"
+          name: "Release Orangebeard Cucumber Java listener ${{ steps.get-version.outputs.version }}"
           body: ${{ steps.changelog.outputs.changes }}
-          draft: false
-          prerelease: false
   update-version:
     needs: [maven-release, github-release]
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
       - name: Install Java and Maven
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v6
         with:
           distribution: 'temurin'
           java-version: '17'
