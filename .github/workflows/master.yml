@@ -29,7 +29,23 @@ jobs:
           MAVEN_CENTRAL_USERNAME: ${{ secrets.MAVEN_USERNAME }}
           MAVEN_CENTRAL_PASSWORD: ${{ secrets.MAVEN_PASSWORD }}
           MAVEN_GPG_PASSPHRASE: ${{ secrets.gpg_passphrase }}
-        run: mvn -B -Prelease deploy
+          orangebeard_endpoint: https://app.orangebeard.io/orangebeard
+          orangebeard_project: listeners
+          orangebeard_token: ${{ secrets.ORANGEBEARD_TOKEN }}
+          orangebeard_testset: cucumber-java-listener
+          orangebeard_description: ${{ github.event.head_commit.message }}
+          orangebeard_attributes: pipeline:release
+          orangebeard_referenceUrl: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          ORANGEBEARD_RUN_INFO_FILE: ${{ runner.temp }}/orangebeard-run-info.jsonl
+        run: mvn -B ${orangebeard_token:+-Djunit.jupiter.extensions.autodetection.enabled=true} -Prelease deploy
+      # Shows the Orangebeard run in the job summary.
+      - name: Orangebeard summary
+        uses: orangebeard-io/pipeline-summary-action@v1
+        if: ${{ !cancelled() }}
+        with:
+          token: ${{ secrets.ORANGEBEARD_TOKEN }}
+          run-info-file: ${{ runner.temp }}/orangebeard-run-info.jsonl
+          comment: 'false'
   github-release:
     needs: [ maven-release ]
     runs-on: ubuntu-latest

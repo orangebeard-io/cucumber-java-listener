@@ -53,6 +53,7 @@ public class OrangebeardCucumberListenerTest {
         TestCaseStarted event = new TestCaseStarted(Instant.now(), testCase);
         when(event.getTestCase().getUri()).thenReturn(new URI("this/is/the/uri"));
         when(event.getTestCase().getName()).thenReturn("Test case");
+        when(event.getTestCase().getId()).thenReturn(UUID.randomUUID());
         when(orangebeardClient.startTest(any(StartTest.class))).thenReturn(UUID.randomUUID());
         when(orangebeardClient.startSuite(any())).thenReturn(List.of(UUID.randomUUID()));
 
@@ -67,6 +68,7 @@ public class OrangebeardCucumberListenerTest {
         TestCaseStarted testCaseStartedEvent = new TestCaseStarted(Instant.now(), testCase);
         when(testCaseStartedEvent.getTestCase().getUri()).thenReturn(new URI("this/is/the/uri"));
         when(testCaseStartedEvent.getTestCase().getName()).thenReturn("Test case");
+        when(testCaseStartedEvent.getTestCase().getId()).thenReturn(UUID.randomUUID());
         when(orangebeardClient.startTest(any(StartTest.class))).thenReturn(UUID.randomUUID());
         when(orangebeardClient.startSuite(any())).thenReturn(List.of(UUID.randomUUID()));
 
@@ -86,6 +88,7 @@ public class OrangebeardCucumberListenerTest {
         TestCaseStarted testCaseStartedEvent = new TestCaseStarted(Instant.now(), testCase);
         when(testCaseStartedEvent.getTestCase().getUri()).thenReturn(new URI("this/is/the/uri"));
         when(testCaseStartedEvent.getTestCase().getName()).thenReturn("Test case");
+        when(testCaseStartedEvent.getTestCase().getId()).thenReturn(UUID.randomUUID());
         when(orangebeardClient.startTest(any(StartTest.class))).thenReturn(UUID.randomUUID());
         when(orangebeardClient.startSuite(any())).thenReturn(List.of(UUID.randomUUID()));
 
