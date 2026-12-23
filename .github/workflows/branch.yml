@@ -4,6 +4,16 @@ on:
   push:
     branches-ignore:
       - 'master'
+  pull_request:
+
+permissions:
+  contents: read
+  pull-requests: write # Orangebeard pipeline summary comment
+
+# A newer commit replaces the run of an older one, so that an old run cannot overwrite the summary comment.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
 
@@ -13,11 +23,31 @@ jobs:
 
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false # the build does not need the token
       - name: Set up JDK 17
         uses: actions/setup-java@v6
         with:
           distribution: 'temurin'
           java-version: '17'
           cache: 'maven'
+      # Only the pull request run reports to Orangebeard: a push to its branch runs the same tests.
+      # Pull requests from forks get no secrets, so their tests run without reporting.
       - name: Maven Verify
-        run: mvn -B clean verify
+        run: mvn -B ${orangebeard_token:+-Djunit.jupiter.extensions.autodetection.enabled=true} clean verify
+        env:
+          orangebeard_endpoint: https://app.orangebeard.io/orangebeard
+          orangebeard_project: listeners
+          orangebeard_token: ${{ github.event_name == 'pull_request' && secrets.ORANGEBEARD_TOKEN || '' }}
+          orangebeard_testset: cucumber-java-listener
+          orangebeard_description: ${{ github.event.pull_request.title }}
+          orangebeard_attributes: pipeline:pull-request;pr:${{ github.event.pull_request.number }}
+          orangebeard_referenceUrl: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          ORANGEBEARD_RUN_INFO_FILE: ${{ runner.temp }}/orangebeard-run-info.jsonl
+      # Shows the Orangebeard run in the job summary and in a comment on the pull request.
+      - name: Orangebeard summary
+        uses: orangebeard-io/pipeline-summary-action@v1
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+        with:
+          token: ${{ secrets.ORANGEBEARD_TOKEN }}
+          run-info-file: ${{ runner.temp }}/orangebeard-run-info.jsonl

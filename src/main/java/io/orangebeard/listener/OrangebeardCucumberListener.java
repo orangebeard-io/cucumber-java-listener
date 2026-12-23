@@ -46,9 +46,9 @@ public class OrangebeardCucumberListener implements ConcurrentEventListener {
     private final OrangebeardProperties properties;
     private UUID testRunUUID;
 
-    private final Map<String, UUID> testItemMap = new ConcurrentHashMap<>();
+    /** By the id of the scenario: with --threads, scenarios with the same name can run at the same time. */
+    private final Map<UUID, UUID> testItemMap = new ConcurrentHashMap<>();
     private final Map<String, UUID> suiteMap = new ConcurrentHashMap<>();
-    private final Map<String, UUID> stepMap = new ConcurrentHashMap<>();
     private final Map<UUID, UUID> activeStepForTest = new ConcurrentHashMap<>();
 
 
@@ -90,7 +90,6 @@ public class OrangebeardCucumberListener implements ConcurrentEventListener {
 
         testItemMap.clear();
         suiteMap.clear();
-        stepMap.clear();
         activeStepForTest.clear();
     }
 
@@ -106,19 +105,19 @@ public class OrangebeardCucumberListener implements ConcurrentEventListener {
                 Collections.emptySet(),
                 ZonedDateTime.now())
         );
-        testItemMap.put(event.getTestCase().getName(), testUUID);
+        testItemMap.put(event.getTestCase().getId(), testUUID);
     }
 
     private void finishTestCase(TestCaseFinished event) {
-        orangebeardClient.finishTest(testItemMap.get(
-                event.getTestCase().getName()),
+        orangebeardClient.finishTest(testItemMap.remove(
+                event.getTestCase().getId()),
                 new FinishTest(testRunUUID, convertResult(event.getResult()), ZonedDateTime.now())
         );
     }
 
     protected void startTestStep(TestStepStarted event) {
         if (event.getTestStep() instanceof PickleStepTestStep) {
-            UUID testCaseId = testItemMap.get(event.getTestCase().getName());
+            UUID testCaseId = testItemMap.get(event.getTestCase().getId());
             PickleStepTestStep testStep = (PickleStepTestStep) event.getTestStep();
             String stepName = getName(testStep.getStep().getKeyword(), testStep.getStep().getText());
 
@@ -131,7 +130,6 @@ public class OrangebeardCucumberListener implements ConcurrentEventListener {
                     ZonedDateTime.now())
             );
             activeStepForTest.put(testCaseId, stepUUID);
-            stepMap.put(stepName, stepUUID);
 
             if (testStep.getStep().getArgument() instanceof DataTableArgument) {
                 DataTableArgument datatable = (DataTableArgument) testStep.getStep().getArgument();
@@ -150,10 +148,8 @@ public class OrangebeardCucumberListener implements ConcurrentEventListener {
 
     protected void finishTestStep(TestStepFinished event) {
         if (event.getTestStep() instanceof PickleStepTestStep) {
-            UUID testCaseId = testItemMap.get(event.getTestCase().getName());
-            PickleStepTestStep testStep = (PickleStepTestStep) event.getTestStep();
-
-            String stepName = getName(testStep.getStep().getKeyword(), testStep.getStep().getText());
+            UUID testCaseId = testItemMap.get(event.getTestCase().getId());
+            UUID stepUUID = activeStepForTest.remove(testCaseId); // the steps of a scenario run one by one
 
             if (event.getResult().getError() != null) {
                 StringWriter sw = new StringWriter();
@@ -163,26 +159,25 @@ public class OrangebeardCucumberListener implements ConcurrentEventListener {
                 orangebeardClient.log(new Log(
                         testRunUUID,
                         testCaseId,
-                        stepMap.get(stepName),
+                        stepUUID,
                         sw.toString(),
                         LogLevel.ERROR,
                         ZonedDateTime.now(),
                         LogFormat.PLAIN_TEXT));
             }
             orangebeardClient.finishStep(
-                    stepMap.get(stepName),
+                    stepUUID,
                     new FinishStep(
                             testRunUUID,
                             convertResult(event.getResult()),
                             ZonedDateTime.now()
                     )
             );
-            activeStepForTest.remove(testCaseId);
         }
     }
 
     private void logToActiveItem(WriteEvent event) {
-        UUID testCaseUUID = testItemMap.get(event.getTestCase().getName());
+        UUID testCaseUUID = testItemMap.get(event.getTestCase().getId());
         orangebeardClient.log(new Log(
                 testRunUUID,
                 testCaseUUID,
@@ -195,7 +190,7 @@ public class OrangebeardCucumberListener implements ConcurrentEventListener {
     }
 
     private void logAttachment(EmbedEvent event) {
-        UUID testCaseUUID = testItemMap.get(event.getTestCase().getName());
+        UUID testCaseUUID = testItemMap.get(event.getTestCase().getId());
         UUID logUUID = orangebeardClient.log(new Log(
                 testRunUUID,
                 testCaseUUID,
@@ -226,21 +221,13 @@ public class OrangebeardCucumberListener implements ConcurrentEventListener {
         String[] path = uri.toString().split("/");
         String fileName = path[path.length - 1];
 
-        UUID suiteUUID = suiteMap.get(fileName);
-
-        if (suiteUUID == null) {
-            suiteUUID = orangebeardClient.startSuite(new StartSuite(
-                    testRunUUID,
-                    null,
-                    null,
-                    Collections.emptySet(),
-                    List.of(fileName)
-            )).get(0);
-        }
-
-        suiteMap.put(fileName, suiteUUID);
-
-        return suiteUUID;
+        return suiteMap.computeIfAbsent(fileName, name -> orangebeardClient.startSuite(new StartSuite(
+                testRunUUID,
+                null,
+                null,
+                Collections.emptySet(),
+                List.of(name)
+        )).get(0));
     }
 
     private String getName(String keyword, String name) {
